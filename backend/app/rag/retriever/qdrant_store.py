@@ -41,6 +41,14 @@ def normalize_allowed_depts(allowed_depts: Sequence[str | int]) -> list[str]:
     return normalized
 
 
+def _serialize_allowed_depts(allowed_depts: Sequence[str | int]) -> list[int] | list[str]:
+    """Preserve integer department IDs for PG-backed ACL filtering; keep strings for code-based IDs."""
+    normalized = normalize_allowed_depts(allowed_depts)
+    if all(isinstance(d, int) and not isinstance(d, bool) for d in allowed_depts):
+        return sorted({int(d) for d in allowed_depts})
+    return normalized
+
+
 class QdrantVectorStore:
     """Qdrant vector store enforcing department permission payload and Pre-filtering."""
 
@@ -75,7 +83,12 @@ class QdrantVectorStore:
                 api_key=effective_api_key,
             )
 
-    def ensure_collection(self, vector_size: int) -> None:
+    def ensure_collection(
+        self,
+        vector_size: int,
+        *,
+        allowed_depts_is_int: bool = False,
+    ) -> None:
         """Create the collection and mandatory payload indexes if not already present."""
         if not self.client.collection_exists(self.collection_name):
             logger.info(
@@ -97,15 +110,23 @@ class QdrantVectorStore:
                     f"{existing_size}, but received embeddings of dimension {vector_size}."
                 )
 
-        # Ensure keyword payload indexes on server Qdrant for Pre-filtering & doc lifecycle ops
+        # Ensure payload indexes on server Qdrant for Pre-filtering & doc lifecycle ops
         if not self._is_local:
-            for field_name in ("allowed_depts", "doc_id"):
-                self.client.create_payload_index(
-                    collection_name=self.collection_name,
-                    field_name=field_name,
-                    field_schema=PayloadSchemaType.KEYWORD,
-                    wait=True,
-                )
+            dept_schema = (
+                PayloadSchemaType.INTEGER if allowed_depts_is_int else PayloadSchemaType.KEYWORD
+            )
+            self.client.create_payload_index(
+                collection_name=self.collection_name,
+                field_name="allowed_depts",
+                field_schema=dept_schema,
+                wait=True,
+            )
+            self.client.create_payload_index(
+                collection_name=self.collection_name,
+                field_name="doc_id",
+                field_schema=PayloadSchemaType.KEYWORD,
+                wait=True,
+            )
 
     def upsert_chunks(
         self,
@@ -126,16 +147,20 @@ class QdrantVectorStore:
                 f"Chunk count ({len(chunks)}) does not match vector count ({len(vectors)})."
             )
 
-        normalized_depts = normalize_allowed_depts(allowed_depts)
+        stored_depts = _serialize_allowed_depts(allowed_depts)
         doc_id_str = str(doc_id).strip()
         if not doc_id_str:
             raise ValueError("doc_id must not be empty.")
 
-        self.ensure_collection(vector_size=len(vectors[0]))
+        self.ensure_collection(
+            vector_size=len(vectors[0]),
+            allowed_depts_is_int=bool(stored_depts and isinstance(stored_depts[0], int)),
+        )
 
         points: list[PointStruct] = []
         point_ids: list[str] = []
         extra = dict(extra_metadata or {})
+        document_title = str(extra.get("document_title") or filename)
 
         for chunk, vector in zip(chunks, vectors, strict=True):
             point_id = str(
@@ -145,9 +170,11 @@ class QdrantVectorStore:
                 **extra,
                 "doc_id": doc_id_str,
                 "filename": filename,
+                "document_title": document_title,
                 "chunk_index": chunk.chunk_index,
                 "text": chunk.text,
-                "allowed_depts": normalized_depts,
+                "content": chunk.text,
+                "allowed_depts": stored_depts,
                 "page_number": chunk.page_number,
                 "heading": chunk.heading,
                 "heading_path": list(chunk.heading_path),
@@ -169,7 +196,7 @@ class QdrantVectorStore:
             len(points),
             doc_id_str,
             filename,
-            normalized_depts,
+            stored_depts,
             self.collection_name,
         )
         return point_ids
@@ -278,13 +305,20 @@ class QdrantVectorStore:
         )
 
     def update_allowed_depts(
-        self, doc_id: str, allowed_depts: Sequence[str | int]
+        self,
+        doc_id: str,
+        allowed_depts: Sequence[str | int],
+        *,
+        permission_version: int | None = None,
     ) -> None:
         """Synchronize allowed_depts payload for all chunks of a document."""
-        normalized_depts = normalize_allowed_depts(allowed_depts)
+        stored_depts = _serialize_allowed_depts(allowed_depts)
+        payload: dict[str, Any] = {"allowed_depts": stored_depts}
+        if permission_version is not None:
+            payload["permission_version"] = permission_version
         self.client.set_payload(
             collection_name=self.collection_name,
-            payload={"allowed_depts": normalized_depts},
+            payload=payload,
             points=Filter(
                 must=[FieldCondition(key="doc_id", match=MatchValue(value=str(doc_id)))]
             ),

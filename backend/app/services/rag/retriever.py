@@ -5,8 +5,9 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Protocol, Sequence
+from typing import Any, Protocol
 
 from qdrant_client import QdrantClient, models
 
@@ -87,8 +88,13 @@ def _point_to_chunk(point: Any) -> RetrievedChunk:
     payload = dict(getattr(point, "payload", None) or {})
     return RetrievedChunk(
         id=str(point.id),
-        content=str(payload.get("content") or ""),
-        document_title=str(payload.get("document_title") or payload.get("title") or "未命名文档"),
+        content=str(payload.get("content") or payload.get("text") or ""),
+        document_title=str(
+            payload.get("document_title")
+            or payload.get("title")
+            or payload.get("filename")
+            or "未命名文档"
+        ),
         score=float(getattr(point, "score", 0.0) or 0.0),
         payload=payload,
     )
@@ -124,6 +130,18 @@ class HybridRetriever:
         self.bm25_corpus_limit = bm25_corpus_limit
         self.bm25_page_size = bm25_page_size
 
+    def _resolve_dense_vector_name(self) -> str | None:
+        """Use named dense vector when configured, or default unnamed vector for single-vector collections."""
+        get_collection = getattr(self.client, "get_collection", None)
+        if not callable(get_collection):
+            return self.dense_vector_name
+        try:
+            info = get_collection(self.collection_name)
+            vectors = info.config.params.vectors
+            return self.dense_vector_name if isinstance(vectors, dict) else None
+        except Exception:
+            return self.dense_vector_name
+
     def retrieve(self, query: str, user_dept_ids: Iterable[int], top_k: int = 5) -> list[RetrievedChunk]:
         allowed_depts = {int(dept_id) for dept_id in user_dept_ids}
         dept_filter = department_filter(allowed_depts)
@@ -132,14 +150,18 @@ class HybridRetriever:
 
         # Both retrieval paths receive this filter. Never fall back to an
         # unfiltered request if the client or a backend call fails.
-        dense_points = self.client.query_points(
-            collection_name=self.collection_name,
-            query=list(self.embed_query(query)),
-            using=self.dense_vector_name,
-            query_filter=dept_filter,
-            limit=max(top_k * 4, top_k),
-            with_payload=True,
-        ).points
+        query_kwargs: dict[str, Any] = {
+            "collection_name": self.collection_name,
+            "query": list(self.embed_query(query)),
+            "query_filter": dept_filter,
+            "limit": max(top_k * 4, top_k),
+            "with_payload": True,
+        }
+        using = self._resolve_dense_vector_name()
+        if using is not None:
+            query_kwargs["using"] = using
+
+        dense_points = self.client.query_points(**query_kwargs).points
         dense_chunks = [
             chunk
             for chunk in (_point_to_chunk(point) for point in dense_points)
@@ -184,7 +206,18 @@ class HybridRetriever:
                 scroll_filter=dept_filter,
                 limit=min(self.bm25_page_size, self.bm25_corpus_limit - len(chunks)),
                 offset=offset,
-                with_payload=["content", "document_title", "title", "allowed_depts"],
+                with_payload=[
+                    "content",
+                    "text",
+                    "document_title",
+                    "title",
+                    "filename",
+                    "allowed_depts",
+                    "doc_id",
+                    "document_id",
+                    "page_number",
+                    "chunk_index",
+                ],
                 with_vectors=False,
             )
             chunks.extend(

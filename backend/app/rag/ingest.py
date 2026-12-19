@@ -98,13 +98,13 @@ class DocumentIngestionPipeline:
         vectors = self.embedder.embed_texts([chunk.text for chunk in chunks])
         vector_dim = len(vectors[0])
 
-        # 4. Write vectors + permission metadata to Qdrant
+        # 4. Write vectors + permission metadata to Qdrant (preserve int dept IDs when provided)
         point_ids = self.vector_store.upsert_chunks(
             chunks,
             vectors,
             doc_id=resolved_doc_id,
             filename=resolved_filename,
-            allowed_depts=normalized_depts,
+            allowed_depts=allowed_depts,
             extra_metadata=extra_metadata,
         )
 
