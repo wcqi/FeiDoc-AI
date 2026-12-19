@@ -42,9 +42,9 @@ frontend/dist-ssr/
 *.local
 
 # Data & Uploads (runtime artifacts)
-data/
-uploads/
-logs/
+/data/
+/uploads/
+/logs/
 *.log
 
 # IDE & OS
