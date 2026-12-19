@@ -10,7 +10,10 @@ celery_app = Celery(
     "feidoc_worker",
     broker=settings.celery_broker_url,
     backend=settings.celery_result_backend,
-    include=["app.worker.tasks.document_tasks"],
+    include=[
+        "app.worker.tasks.document_tasks",
+        "app.worker.tasks.permission_tasks",
+    ],
 )
 
 celery_app.conf.update(
