@@ -1,0 +1,48 @@
+:root {
+  --feidoc-bg: #f5f7fa;
+  --feidoc-surface: #ffffff;
+  --feidoc-border: #e5e7eb;
+  --feidoc-text: #1f2937;
+  --feidoc-muted: #6b7280;
+  --feidoc-primary: #2563eb;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  background-color: var(--feidoc-bg);
+  color: var(--feidoc-text);
+}
+
+.page-card {
+  background: var(--feidoc-surface);
+  border: 1px solid var(--feidoc-border);
+  border-radius: 10px;
+  padding: 20px;
+}
+
+.page-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.toolbar-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
